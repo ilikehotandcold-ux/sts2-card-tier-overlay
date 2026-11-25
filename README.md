@@ -144,8 +144,40 @@ data/       tiers.json: card + relic tier lists and screen patterns (what the mo
 installer/  Install.bat, Uninstall.bat, install.ps1, README.txt (zip contents)
 tools/      extract-tiers.js + bookmarklet.txt: read the Mobalytics pages
             publish-tiers.ps1: diff, commit and push new tier lists
+            TierModel/ + tier-model.ps1: tier predictor prototype (see below)
 .github/    monthly reminder workflow
 ```
+
+## Tier predictor (prototype)
+
+An offline experiment to estimate tiers for cards Mobalytics has not rated (colorless and event cards, new cards, a new character such as the Fool) from the game's own card data. It is not used by the mod yet.
+
+```powershell
+.\tools\tier-model.ps1                                   # finds the game via Steam or asks for it
+.\tools\tier-model.ps1 -GameDir "C:\Games\Slay the Spire 2"
+```
+
+It takes about two minutes and writes to `out/tier-model/`:
+
+- `report.md`: accuracy of every model tried, confusion matrix, biggest misses, what the linear model learned, and a predicted tier for every unrated card that can be offered, with the most similar rated cards next to it.
+- `predictions.csv`, `features.csv`: the same predictions, and every card's features, for spreadsheets.
+- `model.json`: the linear model (feature names, scaling, weights, tier cut points) in a form the mod could load later.
+
+How it works:
+
+- **Cards:** the tool loads `sts2.dll` from the game folder and registers the game's models outside the game, the way the game's own tests do. Then it reads each card: cost, type, rarity, target, keywords and tags, its values (damage, block, draw, energy, powers), and what the upgrade changes. It also reads which game commands the card's effect calls and which powers it applies. For each power it reads the game hooks the power reacts to and the commands those hooks call. The English description comes from the game's data pack (`SlayTheSpire2.pck`).
+- **Learning:** training uses the rated cards in `data/tiers.json`, without starter cards. It compares ridge regression, ordinal logistic regression and nearest neighbours, with and without description words, against two baselines: always the most common tier, and the average tier for the card's rarity. Predicted scores are turned into tiers so the predicted S/A/B/C/D mix matches the training mix.
+- **Tests:** "random" is 10-fold cross-validation repeated 3 times, like a new card for a character that already has ratings. "New character" trains on every character but one and predicts the one left out, like the Fool.
+
+Results (game v0.113.0, tiers of 2026-11-11, 424 rated cards):
+
+| Model | Random: exact | ±1 tier | Avg tiers off | New character: exact | ±1 tier | Avg tiers off |
+|---|---|---|---|---|---|---|
+| Always the most common tier (C) | 29 % | 54 % | 1.42 | 29 % | 55 % | 1.41 |
+| Ordinal regression, no text (best) | 31 % | 67 % | 1.16 | 34 % | 71 % | 1.08 |
+| Ridge regression, with text | 32 % | 68 % | 1.16 | 34 % | 69 % | 1.10 |
+
+The model separates good cards from bad ones better than chance: 68 % of the cards it puts in S are really S or A, against 46 % of all rated cards. It is far from reliable on a single card, though. Most big misses are engine and build-around cards whose value depends on the deck (Reaper Form, Well-Laid Plans, Noxious Fumes, Defragment, Battle Trance) or strong-looking rares that the tier list puts low (Mangle, Tank, One-Two Punch). Description words do not help a model this small: 424 examples are too few to learn their meaning. A new character is predicted about as well as a known one, so the Fool's cards should land in the same accuracy range.
 
 ## Credits
 

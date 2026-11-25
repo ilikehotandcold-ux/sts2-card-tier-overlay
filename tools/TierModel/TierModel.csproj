@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Offline tier predictor prototype: reads every card from the game's sts2.dll, learns from the
+    Mobalytics tiers in data/tiers.json and predicts tiers for unrated cards.
+    Run it with tools/tier-model.ps1 (finds the game like build.ps1).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>TierModel</AssemblyName>
+    <RootNamespace>TierModel</RootNamespace>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <!-- Same as the mod: compile against the game's own .NET 9 assemblies, not the SDK's. -->
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <!-- Written by hand below: without framework references the SDK would not name a runtime. -->
+    <GenerateRuntimeConfigurationFiles>false</GenerateRuntimeConfigurationFiles>
+    <!-- Run with "dotnet TierModel.dll" (tools/tier-model.ps1 does it). -->
+    <UseAppHost>false</UseAppHost>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <GameData>$(GameDir)\data_sts2_windows_x86_64</GameData>
+  </PropertyGroup>
+  <Target Name="CheckGameDir" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(GameDir)'=='' Or !Exists('$(GameData)\sts2.dll')"
+           Text="Set GameDir to the Slay the Spire 2 folder (the one with SlayTheSpire2.exe), e.g. -p:GameDir=&quot;C:\Games\Slay the Spire 2&quot;" />
+  </Target>
+  <ItemGroup>
+    <Reference Include="$(GameData)\System.Private.CoreLib.dll;$(GameData)\System.Runtime.dll;$(GameData)\System.Collections.dll;$(GameData)\System.Linq.dll;$(GameData)\System.Text.Json.dll;$(GameData)\System.Memory.dll;$(GameData)\System.Runtime.InteropServices.dll;$(GameData)\netstandard.dll;$(GameData)\System.ObjectModel.dll;$(GameData)\System.Console.dll;$(GameData)\System.Threading.dll;$(GameData)\System.Threading.Tasks.dll;$(GameData)\System.Runtime.Extensions.dll;$(GameData)\System.Reflection.Metadata.dll;$(GameData)\System.Collections.Immutable.dll;$(GameData)\System.Runtime.Loader.dll;$(GameData)\System.Reflection.Primitives.dll;$(GameData)\System.Reflection.Emit.ILGeneration.dll">
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="$(GameData)\sts2.dll;$(GameData)\GodotSharp.dll;$(GameData)\0Harmony.dll">
+      <Private>false</Private>
+    </Reference>
+    <None Include="TierModel.runtimeconfig.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Same tier-name matching as the mod. -->
+    <Compile Include="..\..\src\TierData.cs" Link="Shared\TierData.cs" />
+  </ItemGroup>
+</Project>
