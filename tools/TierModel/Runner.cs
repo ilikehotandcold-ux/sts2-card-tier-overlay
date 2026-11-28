@@ -18,15 +18,13 @@ internal static class Runner
     private const int Folds = 10;
     private const int Repeats = 3;
 
-    // Pools whose unrated cards get a prediction. Curses, statuses, tokens and quest cards are never offered as picks.
-    private static readonly HashSet<string> PredictRarities = new() { "Common", "Uncommon", "Rare", "Ancient", "Event" };
-
-    private sealed record Candidate(string Label, Func<IScorer> Make, FeatureSpace Space);
+    // Runtime: the mod can run it (ridge or ordinal on game data only; it has no card text).
+    private sealed record Candidate(string Label, Func<IScorer> Make, FeatureSpace Space, bool Runtime = false);
 
     private static bool IsTextFeature(string name) => name.StartsWith("t:w=") || name.StartsWith("t:w2=") || name.StartsWith("t:text=") || name == "textLength";
     private sealed record Metrics(double Exact, double Within1, double Mae, int[,] Confusion, int N);
 
-    public static int Run(string gameDir, string tiersPath, string outDir)
+    public static int Run(string gameDir, string tiersPath, string outDir, string modelPath)
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
@@ -37,9 +35,9 @@ internal static class Runner
         Dictionary<string, string> descriptions = CardText.LoadDescriptions(gameDir);
         Console.WriteLine($"{descriptions.Count} English card descriptions read from the game's data pack");
         var cards = new List<CardInfo>();
+        var models = new Dictionary<CardInfo, CardModel>();
         var seen = new HashSet<Type>();
-        var characterPools = new HashSet<string>();
-        foreach (CharacterModel ch in ModelDb.AllCharacters) characterPools.Add(PoolName(ch.CardPool));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         foreach (CardPoolModel pool in ModelDb.AllCardPools)
         {
             string poolName = PoolName(pool);
@@ -51,18 +49,20 @@ internal static class Runner
                     CardInfo info = CardFeatures.Extract(card, poolName);
                     CardText.AddTokens(info, descriptions.GetValueOrDefault(card.Id.Entry));
                     cards.Add(info);
+                    models[info] = card;
                 }
                 catch (Exception e) { Console.Error.WriteLine($"skip {card.GetType().Name}: {e.Message}"); }
             }
         }
+        Console.WriteLine($"features of {cards.Count} cards read in {clock.ElapsedMilliseconds} ms");
 
         // --- Mobalytics tiers -----------------------------------------------------------------------------
         TierData tiers = TierData.Parse(File.ReadAllText(tiersPath), tiersPath);
         foreach (CardInfo c in cards) c.Tier = TierData.Lookup(tiers.Cards, c.Name);
 
         List<CardInfo> rated = cards.Where(c => c.Tier != null && c.Rarity != "Basic").ToList();
-        List<CardInfo> targets = cards.Where(c => c.Tier == null && PredictRarities.Contains(c.Rarity)
-            && (characterPools.Contains(c.Pool) || c.Pool is "Colorless" or "Event")).ToList();
+        // Same rule as the mod: unrated cards of a rarity that is offered as a pick.
+        List<CardInfo> targets = cards.Where(c => c.Tier == null && TierEstimator.CanEstimate(c.Rarity)).ToList();
         Console.WriteLine($"{cards.Count} cards read, {rated.Count} rated (training), {targets.Count} unrated to predict");
 
         // Two feature sets: game data only, and game data plus the English description text.
@@ -80,8 +80,9 @@ internal static class Runner
         };
         foreach ((string tag, FeatureSpace fs) in new[] { ("no text", noText), ("text", space) })
         {
-            foreach (double l in new[] { 30.0, 100, 300 }) candidates.Add(new($"{tag}: ridge l={l}", () => new RidgeScorer(l), fs));
-            foreach (double l in new[] { 10.0, 30, 100 }) candidates.Add(new($"{tag}: ordinal l={l}", () => new OrdinalScorer(l), fs));
+            bool runtime = fs == noText;
+            foreach (double l in new[] { 30.0, 100, 300 }) candidates.Add(new($"{tag}: ridge l={l}", () => new RidgeScorer(l), fs, runtime));
+            foreach (double l in new[] { 10.0, 30, 100 }) candidates.Add(new($"{tag}: ordinal l={l}", () => new OrdinalScorer(l), fs, runtime));
             candidates.Add(new($"{tag}: knn k=10", () => new KnnScorer(10), fs));
             candidates.Add(new($"{tag}: ensemble ridge100+ordinal30+knn10",
                 () => new EnsembleScorer(new RidgeScorer(100), new OrdinalScorer(30), new KnnScorer(10)), fs));
@@ -106,8 +107,9 @@ internal static class Runner
             rows.Add((cand.Label, random, byPool, perPool, randomPred));
         }
 
-        // Best by random-CV MAE among the learned models (not the baselines).
-        var best = rows.Skip(2).OrderBy(r => r.random.Mae).ThenByDescending(r => r.random.Exact).First();
+        // Best by random-CV MAE among the models the mod can run. The others stay in the report for comparison.
+        var best = rows.Where(r => candidates.First(c => c.Label == r.label).Runtime)
+            .OrderBy(r => r.random.Mae).ThenByDescending(r => r.random.Exact).First();
         Candidate bestCand = candidates.First(c => c.Label == best.label);
         Console.WriteLine($"best: {best.label}");
 
@@ -133,12 +135,29 @@ internal static class Runner
         }).ToList();
 
         WritePredictionsCsv(Path.Combine(outDir, "predictions.csv"), predictions);
-        WriteModelJson(Path.Combine(outDir, "model.json"), space, ridge, cuts, best.label);
+        string? modelDir = Path.GetDirectoryName(Path.GetFullPath(modelPath));
+        if (modelDir != null) Directory.CreateDirectory(modelDir);
+        WriteRuntimeModel(modelPath, space, final, cuts, best.label, tiers.Updated, rated.Count, best.random, best.byPool);
+
+        // Load the file back with the mod's own code and check it gives the same tier for every card. Unrated cards
+        // go through the mod's whole path (TierEstimator.Estimate on the game's card), the way the badges get them.
+        TierEstimator modFile = TierEstimator.Parse(File.ReadAllText(modelPath), modelPath);
+        int mismatches = 0;
+        foreach (CardInfo c in rated.Concat(targets))
+        {
+            string expected = Tiers.ToLetter(cuts.Tier(final.Score(space.Scale(space.Raw(c)))));
+            string? got = c.Tier == null ? modFile.Estimate(models[c]) : modFile.Tier(c);
+            if (got == expected) continue;
+            mismatches++;
+            Console.Error.WriteLine($"runtime mismatch {c.Name}: model file says {got ?? "nothing"}, trained model {expected}");
+        }
+        Console.WriteLine($"model for the mod: {Path.GetFullPath(modelPath)} ({space.Names.Length} features; " +
+                          $"runtime check: {rated.Count + targets.Count - mismatches}/{rated.Count + targets.Count} cards match)");
         string reportPath = Path.Combine(outDir, "report.md");
         File.WriteAllText(reportPath, BuildReport(cards, rated, targets, space, rows.Select(r => (r.label, r.random, r.byPool, r.perPool)).ToList(),
             best.label, best.randomPred, y, ridge, predictions));
         Console.WriteLine($"report: {Path.GetFullPath(reportPath)}");
-        return 0;
+        return mismatches == 0 ? 0 : 1;
     }
 
     private static string PoolName(CardPoolModel pool) => pool.GetType().Name.Replace("CardPool", "");
@@ -252,19 +271,41 @@ internal static class Runner
         File.WriteAllText(path, sb.ToString());
     }
 
-    /// <summary>Linear model in a form the mod could load later (phase 2): names, scaling, weights, cut points.</summary>
-    private static void WriteModelJson(string path, FeatureSpace space, RidgeScorer ridge, Cutpoints cuts, string bestLabel)
+    /// <summary>The model the mod loads (format: see <see cref="TierEstimator"/>).</summary>
+    private static void WriteRuntimeModel(string path, FeatureSpace space, IScorer model, Cutpoints cuts, string label,
+        string tiersUpdated, int trainedOn, Metrics random, Metrics byPool)
     {
-        var obj = new
+        (double bias, double[] w, double[]? theta) = model switch
         {
-            _note = "Ridge model on scaled features: score = bias + sum(w * (x - mean) / std); tier from cuts (D|C|B|A|S). " +
-                    "Best model in evaluation: " + bestLabel,
-            bias = ridge.Bias,
-            cuts = cuts.Values,
-            features = space.Names.Select((n, j) => new { name = n, mean = space.Mean[j], std = space.Std[j], w = ridge.W[j] })
-                .Where(f => f.std > 1e-9 && Math.Abs(f.w) > 1e-6).ToArray(),
+            RidgeScorer r => (r.Bias, r.W, (double[]?)null),
+            OrdinalScorer o => (0.0, o.W, o.Theta),
+            _ => throw new InvalidOperationException($"{model.Name} cannot be exported"),
         };
-        File.WriteAllText(path, JsonSerializer.Serialize(obj, new JsonSerializerOptions { WriteIndented = true }));
+        var obj = new Dictionary<string, object?>
+        {
+            ["_updated"] = DateTime.Now.ToString("yyyy-MM-dd"),
+            ["_note"] = "Generated by tools/tier-model.ps1 from data/tiers.json and the card data of the game. Do not edit by hand.",
+            ["featureVersion"] = CardFeatures.Version,
+            ["model"] = label.Replace("no text: ", "") + " (no text)",
+            ["tiersUpdated"] = tiersUpdated,
+            ["trainedOn"] = trainedOn,
+            ["accuracy"] = new Dictionary<string, double>
+            {
+                ["exact"] = Math.Round(random.Exact, 3),
+                ["within1"] = Math.Round(random.Within1, 3),
+                ["mae"] = Math.Round(random.Mae, 3),
+                ["newCharacterExact"] = Math.Round(byPool.Exact, 3),
+                ["newCharacterWithin1"] = Math.Round(byPool.Within1, 3),
+                ["newCharacterMae"] = Math.Round(byPool.Mae, 3),
+            },
+            ["bias"] = bias,
+            ["theta"] = theta,
+            ["cuts"] = cuts.Values,
+            ["features"] = space.Names.Select((n, j) => new { name = n, mean = space.Mean[j], std = space.Std[j], w = w[j] })
+                .Where(f => f.std > 1e-9).ToArray(),
+        };
+        if (theta == null) obj.Remove("theta");
+        File.WriteAllText(path, JsonSerializer.Serialize(obj, new JsonSerializerOptions { WriteIndented = true }) + "\n");
     }
 
     private static string BuildReport(List<CardInfo> cards, List<CardInfo> rated, List<CardInfo> targets, FeatureSpace space,
@@ -289,7 +330,7 @@ internal static class Runner
         foreach (var r in rows)
             sb.AppendLine($"| {(r.label == bestLabel ? "**" + r.label + "**" : r.label)} | {r.random.Exact:P0} | {r.random.Within1:P0} | {r.random.Mae:0.00} | {r.byPool.Exact:P0} | {r.byPool.Within1:P0} | {r.byPool.Mae:0.00} |");
         sb.AppendLine();
-        sb.AppendLine("Note: the best row was picked on these same numbers, so its figures are slightly optimistic.");
+        sb.AppendLine("The best row is picked among the models the mod can run (no card text; ridge or ordinal), on these same numbers, so its figures are slightly optimistic.");
         sb.AppendLine();
 
         var bestRow = rows.First(r => r.label == bestLabel);

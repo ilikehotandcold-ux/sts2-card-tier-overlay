@@ -16,10 +16,13 @@ The badge sits on the top-right corner, so the energy cost stays visible. It's a
 | B    | yellow |
 | C    | green  |
 | D    | blue   |
+| ~B   | grey ring: **estimated** tier, the card has no Mobalytics rating yet |
 
 Ships with 424 card tiers (Ironclad, Silent, Regent, Necrobinder, Defect, multiplayer) and 166 relic tiers.
 
-Mobalytics doesn't rate everything (colorless cards, for example). When something unrated is **offered** to you, it gets a grey **?** badge, so you know the mod is working and there is simply no rating. While **browsing** (deck, piles, tooltips), unrated things get no badge, so Strikes and Defends stay clean. Cards in your hand during combat never get a badge.
+Mobalytics doesn't rate everything: colorless and event cards, a new character such as the Fool, cards added by game updates. Those cards get an **estimated tier**, shown with a `~` and a grey ring (`~A`), worked out from the card's own game data by a model trained on the rated cards (see [Estimated tiers](#estimated-tiers)). It is a rough guide: on cards it has not seen it gets the exact tier about 1 time in 3 and is within one tier about 2 times in 3. A real Mobalytics tier always replaces the estimate as soon as the tier list has one. To turn estimates off, create an empty `no_estimates.txt` in `mods\StsTierOverlay\`.
+
+Starter, token, status and curse cards get no estimate. When something with no tier at all is **offered** to you (for example an unrated relic), it gets a grey **?** badge, so you know the mod is working and there is simply no rating. While **browsing** (deck, piles, tooltips), those get no badge, so Strikes and Defends stay clean. Cards in your hand during combat never get a badge.
 
 ## Install
 
@@ -41,19 +44,22 @@ It is a regular mod for the game's built-in mod loader (`mods/<id>/mod_manifest.
 - **Finding cards and relics:** every card node (`NCard`) and relic node (`NRelic`) that enters the scene is checked. If one of its parents has a type name containing one of the `_screens` patterns from `data/tiers.json`, it gets a badge: `cards` and `relics` are offer screens (unrated → "?"), `cardsBrowse` are screens where you look at cards you have (rated only). When a screen reuses a card node for another card (scrolling the deck, paging the inspect screen), the badge is refreshed. Relic rewards and Ancient/event options are recognised by their button types. Badges are removed when the node leaves the screen; the game recycles nodes, so badges never reach your hand.
 - **Tooltips:** a Harmony postfix on the game's tooltip builder (`NHoverTipSet.Init`) adds the badge to every relic tooltip.
 - **Matching names:** the game's class name (`PommelStrike`, `ChosenCheese`) is compared with the Mobalytics name (`pommel-strike`, `the-chosen-cheese`), ignoring case, dashes and a leading "the". Works with the game in any language.
+- **Estimates:** for an unrated card, the mod reads the card's data from the game (the same way as the [training tool](#estimated-tiers)) and applies the model in `data/tier-model.json`. Once the game has loaded its cards, it works out every estimate a few milliseconds per frame, so badges appear instantly later and `status.txt` lists them all.
 
 ### Built to survive game updates
 
 | If after an update… | What happens | How to fix it |
 |---|---|---|
 | Mobalytics changes a tier list | nothing breaks | maintainer runs the monthly update; players get it at next start |
-| new cards or relics are added | they have no badge until the tier list includes them | same as above |
+| new cards are added | they get an estimated tier (`~B`) until the tier list includes them | same as above |
+| new relics are added | they get a "?" until the tier list includes them | same as above |
+| the game changes how cards are coded | estimates may get worse, or a card gets "?" instead | maintainer retrains the model (`tools/tier-model.ps1`); distributed automatically |
 | the game renames a screen | that screen shows no badges | change `_screens` in `data/tiers.json`; it is distributed automatically, no rebuild |
 | the save system changes | the profile patch fails and the game falls back to its normal behaviour (`modded` profile) | rebuild |
 
 - No hooks into specific screen methods. The only Harmony patches are the tooltip one and the profile ones, each applied separately: if one fails it is logged in `status.txt` and everything else keeps working.
 - Tier data is fetched from this repo at every game start (see below), so most fixes are a data change, not a new release.
-- It writes a health report to `mods\StsTierOverlay\status.txt`: where the data came from, which components are OK or failed, and which tier list names do not exist in your game version.
+- It writes a health report to `mods\StsTierOverlay\status.txt`: where the data came from, which components are OK or failed, which tier list names do not exist in your game version, and the estimated tier of every unrated card.
 
 ### Your progress
 
@@ -65,7 +71,7 @@ When mods are loaded, the game switches to a separate, empty `modded/` profile (
  Mobalytics pages ──(maintainer, ~1x/month)──▶ data/tiers.json on GitHub ──(automatic)──▶ every player's game
 ```
 
-**Players do nothing.** Every time the game starts, the mod downloads [`data/tiers.json`](data/tiers.json) from this repo (`raw.githubusercontent.com`, 8 s timeout) and uses it if its `_updated` date is at least as new as the copy it already has. Offline, it keeps using the last saved copy, or the data built into the DLL.
+**Players do nothing.** Every time the game starts, the mod downloads [`data/tiers.json`](data/tiers.json) and [`data/tier-model.json`](data/tier-model.json) from this repo (`raw.githubusercontent.com`, 8 s timeout) and uses each if its `_updated` date is at least as new as the copy it already has. Offline, it keeps using the last saved copy, or the data built into the DLL. A model made for a different version of the mod's card reader (`featureVersion`) is ignored.
 
 **The maintainer updates the repo by hand.** Mobalytics is behind Cloudflare bot protection, so it cannot be read by a bot, a GitHub Action or a scheduled script. Someone has to open the pages in a normal browser. It takes a couple of minutes, roughly once a month.
 
@@ -99,7 +105,7 @@ A [GitHub Action](.github/workflows/monthly-reminder.yml) opens a **"Monthly che
      No changes.
    ```
 
-   Confirm with `y` and it writes `data/tiers.json` (keeping the repo's `_screens`), commits and pushes. If nothing changed, it says so and does nothing. Options: `-Path <files>`, `-Yes` (no prompt), `-NoPush`.
+   Confirm with `y` and it writes `data/tiers.json` (keeping the repo's `_screens`), retrains the estimate model on the new tiers (`data/tier-model.json`, needs the game installed, about two minutes), commits both and pushes. If nothing changed, it says so and does nothing. Options: `-Path <files>`, `-Yes` (no prompt), `-NoPush`, `-GameDir <folder>`, `-SkipModel` (tiers only; the old model keeps working).
 5. **Close the reminder issue.** Every player gets the new tiers the next time they start the game.
 
 No new release or reinstall is needed for tier changes. A new release is only needed when the mod's code changes.
@@ -138,46 +144,49 @@ It produces `out/StsTierOverlay-vX.Y.Z.zip`, ready to share, and refreshes `tool
 Layout:
 
 ```
-src/        mod code: TierOverlay.cs (startup, sync, watcher), TierData.cs, Badges.cs,
+src/        mod code: TierOverlay.cs (startup, sync, watcher, estimates), TierData.cs, Badges.cs,
             TooltipPatch.cs, ProfilePatches.cs
+            CardFeatures.cs + TierEstimator.cs: card reader and model, shared with tools/TierModel
 data/       tiers.json: card + relic tier lists and screen patterns (what the mod downloads)
+            tier-model.json: estimate model, generated by tools/tier-model.ps1 (also downloaded)
 installer/  Install.bat, Uninstall.bat, install.ps1, README.txt (zip contents)
 tools/      extract-tiers.js + bookmarklet.txt: read the Mobalytics pages
-            publish-tiers.ps1: diff, commit and push new tier lists
-            TierModel/ + tier-model.ps1: tier predictor prototype (see below)
+            publish-tiers.ps1: diff, commit and push new tier lists (and retrain the model)
+            TierModel/ + tier-model.ps1: trains and tests the estimate model (see below)
 .github/    monthly reminder workflow
 ```
 
-## Tier predictor (prototype)
+## Estimated tiers
 
-An offline experiment to estimate tiers for cards Mobalytics has not rated (colorless and event cards, new cards, a new character such as the Fool) from the game's own card data. It is not used by the mod yet.
+The mod estimates tiers for cards Mobalytics has not rated (colorless and event cards, new cards, a new character such as the Fool) from the game's own card data. The model is trained offline by `tools/TierModel` and shipped as `data/tier-model.json`:
 
 ```powershell
 .\tools\tier-model.ps1                                   # finds the game via Steam or asks for it
 .\tools\tier-model.ps1 -GameDir "C:\Games\Slay the Spire 2"
 ```
 
-It takes about two minutes and writes to `out/tier-model/`:
+It takes about two minutes (the game can stay open) and writes:
 
-- `report.md`: accuracy of every model tried, confusion matrix, biggest misses, what the linear model learned, and a predicted tier for every unrated card that can be offered, with the most similar rated cards next to it.
-- `predictions.csv`, `features.csv`: the same predictions, and every card's features, for spreadsheets.
-- `model.json`: the linear model (feature names, scaling, weights, tier cut points) in a form the mod could load later.
+- `data/tier-model.json`: the model the mod uses (feature names, scaling, weights, thresholds, tier cut points). Commit and push it to send it to every player; `publish-tiers.ps1` does this for you.
+- `out/tier-model/report.md`: accuracy of every model tried, confusion matrix, biggest misses, what a linear model learned, and the estimated tier of every unrated card that can be offered, with the most similar rated cards next to it.
+- `out/tier-model/predictions.csv`, `features.csv`: the same estimates, and every card's features, for spreadsheets.
 
 How it works:
 
-- **Cards:** the tool loads `sts2.dll` from the game folder and registers the game's models outside the game, the way the game's own tests do. Then it reads each card: cost, type, rarity, target, keywords and tags, its values (damage, block, draw, energy, powers), and what the upgrade changes. It also reads which game commands the card's effect calls and which powers it applies. For each power it reads the game hooks the power reacts to and the commands those hooks call. The English description comes from the game's data pack (`SlayTheSpire2.pck`).
-- **Learning:** training uses the rated cards in `data/tiers.json`, without starter cards. It compares ridge regression, ordinal logistic regression and nearest neighbours, with and without description words, against two baselines: always the most common tier, and the average tier for the card's rarity. Predicted scores are turned into tiers so the predicted S/A/B/C/D mix matches the training mix.
+- **Cards:** the tool loads `sts2.dll` from the game folder and registers the game's models outside the game, the way the game's own tests do. Then it reads each card: cost, type, rarity, target, keywords and tags, its values (damage, block, draw, energy, powers), and what the upgrade changes. It also reads which game commands the card's effect calls and which powers it applies. For each power it reads the game hooks the power reacts to and the commands those hooks call. This card reader (`src/CardFeatures.cs`) is the same code the mod runs in the game. For comparison only, the tool also tries the English description from the game's data pack (`SlayTheSpire2.pck`).
+- **Learning:** training uses the rated cards in `data/tiers.json`, without starter cards. It compares ridge regression, ordinal logistic regression and nearest neighbours, with and without description words, against two baselines: always the most common tier, and the average tier for the card's rarity. Predicted scores are turned into tiers so the predicted S/A/B/C/D mix matches the training mix. The model shipped to the mod is the best one the mod can run (ridge or ordinal, no description words).
 - **Tests:** "random" is 10-fold cross-validation repeated 3 times, like a new card for a character that already has ratings. "New character" trains on every character but one and predicts the one left out, like the Fool.
+- **Check:** after writing `data/tier-model.json`, the tool loads it back with the mod's own code (`src/TierEstimator.cs`) and checks that every card gets the same tier as the trained model. It fails if any card differs.
 
 Results (game v0.113.0, tiers of 2026-11-11, 424 rated cards):
 
 | Model | Random: exact | ±1 tier | Avg tiers off | New character: exact | ±1 tier | Avg tiers off |
 |---|---|---|---|---|---|---|
 | Always the most common tier (C) | 29 % | 54 % | 1.42 | 29 % | 55 % | 1.41 |
-| Ordinal regression, no text (best) | 31 % | 67 % | 1.16 | 34 % | 71 % | 1.08 |
+| Ordinal regression, no text (used by the mod) | 31 % | 67 % | 1.16 | 34 % | 71 % | 1.08 |
 | Ridge regression, with text | 32 % | 68 % | 1.16 | 34 % | 69 % | 1.10 |
 
-The model separates good cards from bad ones better than chance: 68 % of the cards it puts in S are really S or A, against 46 % of all rated cards. It is far from reliable on a single card, though. Most big misses are engine and build-around cards whose value depends on the deck (Reaper Form, Well-Laid Plans, Noxious Fumes, Defragment, Battle Trance) or strong-looking rares that the tier list puts low (Mangle, Tank, One-Two Punch). Description words do not help a model this small: 424 examples are too few to learn their meaning. A new character is predicted about as well as a known one, so the Fool's cards should land in the same accuracy range.
+The model separates good cards from bad ones better than chance: 68 % of the cards it puts in S are really S or A, against 46 % of all rated cards. It is far from reliable on a single card, though. Most big misses are engine and build-around cards whose value depends on the deck (Reaper Form, Well-Laid Plans, Noxious Fumes, Defragment, Battle Trance) or strong-looking rares that the tier list puts low (Mangle, Tank, One-Two Punch). Description words do not help a model this small: 424 examples are too few to learn their meaning. A new character is predicted about as well as a known one, so the Fool's cards should land in the same accuracy range. That is why the badge is marked as an estimate.
 
 ## Credits
 

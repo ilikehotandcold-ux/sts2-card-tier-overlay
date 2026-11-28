@@ -5,10 +5,14 @@
 #   .\tools\publish-tiers.ps1 -Path a.json, b.json  # specific files
 #   .\tools\publish-tiers.ps1 -Yes                  # no confirmation prompt
 #   .\tools\publish-tiers.ps1 -NoPush               # update and commit, but do not push
+#   .\tools\publish-tiers.ps1 -SkipModel            # do not retrain the estimate model (data/tier-model.json)
+#   .\tools\publish-tiers.ps1 -GameDir "C:\Games\Slay the Spire 2"   # game folder for retraining
 param(
     [string[]]$Path,
     [switch]$Yes,
-    [switch]$NoPush
+    [switch]$NoPush,
+    [switch]$SkipModel,
+    [string]$GameDir
 )
 
 $ErrorActionPreference = 'Stop'
@@ -107,9 +111,23 @@ $out = [ordered]@{
 }
 [IO.File]::WriteAllText($target, ($out | ConvertTo-Json -Depth 8) + "`n", (New-Object Text.UTF8Encoding $false))
 
-# 4) Commit and push
+# 4) Retrain the estimate model on the new tiers. Optional: if it fails, the old model keeps working.
+$files = @('data/tiers.json')
 $message = "Update tier lists from Mobalytics ($newest; $($summary -join ', '))"
-git -C $repo add data/tiers.json
+if (-not $SkipModel) {
+    Write-Host "`nRetraining the estimate model (about two minutes)..."
+    try {
+        & (Join-Path $PSScriptRoot 'tier-model.ps1') -GameDir $GameDir -NoPrompt
+        $files += 'data/tier-model.json'
+        $message += ' and retrain the estimate model'
+    } catch {
+        try { git -C $repo checkout -q -- data/tier-model.json 2>$null } catch { } # drop a half-written model
+        Write-Warning "Estimate model not retrained: $($_.Exception.Message). Run tools\tier-model.ps1 later."
+    }
+}
+
+# 5) Commit and push
+git -C $repo add $files
 git -C $repo commit -q -m $message
 if ($LASTEXITCODE -ne 0) { throw 'git commit failed' }
 

@@ -10,8 +10,13 @@ What it does
     - treasure chests, boss relic choices, relic rewards, Neow's options
     - every relic tooltip (hover a relic anywhere, even in your relic bar)
   Colors:  S = red   A = orange   B = yellow   C = green   D = blue
-  A grey "?" means the item is offered but Mobalytics doesn't rate it
-  (e.g. colorless cards). Nothing is shown on cards in your hand in combat.
+  A "~" and a grey ring (e.g. ~A) mean an ESTIMATED tier: Mobalytics doesn't
+  rate that card yet (colorless and event cards, new characters, new cards),
+  so the mod guesses from the card's game data. It is a rough guide: exact
+  about 1 time in 3, within one tier about 2 times in 3. To turn estimates
+  off, create an empty file  no_estimates.txt  in mods\StsTierOverlay\
+  A grey "?" means the item is offered but has no tier at all.
+  Nothing is shown on cards in your hand in combat.
 
 Install
   1. Extract the whole zip anywhere.
@@ -26,7 +31,8 @@ Uninstall
 
 Tier list updates
   Automatic. Every time the game starts, the mod downloads the latest tier
-  lists from the GitHub repo (if it is newer than yours). Nothing to do.
+  lists and estimate model from the GitHub repo (if newer than yours).
+  Nothing to do.
   If something looks wrong, check  mods\StsTierOverlay\status.txt
 
 Your progress

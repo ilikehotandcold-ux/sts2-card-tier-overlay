@@ -19,7 +19,7 @@ internal static class Badges
         ["B"] = new Color("ffd93b"),
         ["C"] = new Color("6fd65a"),
         ["D"] = new Color("59a8ff"),
-        ["?"] = new Color("9a9a9a"), // offered but not rated by Mobalytics (e.g. colorless cards)
+        ["?"] = new Color("9a9a9a"), // offered but not rated by Mobalytics and no estimate; also the estimate ring
     };
 
     private static Font? _font; // the game's font, borrowed from the first card title we see
@@ -33,8 +33,11 @@ internal static class Badges
             c.QueueFree();
     }
 
-    /// <summary>Card badge, pinned on the top-right corner of the frame (the energy cost sits top-left).</summary>
-    internal static void AddToCard(NCard card, string tier)
+    /// <summary>
+    /// Card badge, pinned on the top-right corner of the frame (the energy cost sits top-left).
+    /// <paramref name="estimated"/>: no Mobalytics rating, the tier comes from the model ("~B" on a grey ring).
+    /// </summary>
+    internal static void AddToCard(NCard card, string tier, bool estimated = false)
     {
         if (_font == null && card.FindChild("TitleLabel", true, false) is Label title) _font = title.GetThemeFont("font");
 
@@ -45,7 +48,7 @@ internal static class Badges
             if (p is Vector2 v && v.X > 0f && Mathf.Abs(v.X) < 400f && Mathf.Abs(v.Y) < 400f) corner = v;
         }
         const float size = 46f;
-        Attach(card, tier, size, corner + new Vector2(-size / 2f - 4f, -size / 2f + 2f));
+        Attach(card, tier, size, corner + new Vector2(-size / 2f - 4f, -size / 2f + 2f), estimated);
     }
 
     /// <summary>Relic badge, on the top-right corner of the relic icon.</summary>
@@ -102,15 +105,15 @@ internal static class Badges
         catch { return null; }
     }
 
-    private static Panel Attach(Control host, string tier, float size, Vector2 position)
+    private static Panel Attach(Control host, string tier, float size, Vector2 position, bool estimated = false)
     {
         Color color = TierColors.TryGetValue(tier, out Color c) ? c : Colors.White;
 
-        // Discreet look: dark disc, tier-colored ring and letter.
+        // Discreet look: dark disc, tier-colored ring and letter. Estimates: grey ring and "~" before the letter.
         var style = new StyleBoxFlat
         {
             BgColor = new Color(0.09f, 0.07f, 0.10f, 0.92f),
-            BorderColor = color,
+            BorderColor = estimated ? TierColors["?"] : color,
             ShadowColor = new Color(0, 0, 0, 0.45f),
             ShadowSize = 4,
             AntiAliasing = true,
@@ -130,13 +133,13 @@ internal static class Badges
 
         var label = new Label
         {
-            Text = tier,
+            Text = estimated ? "~" + tier : tier,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
             MouseFilter = Control.MouseFilterEnum.Ignore,
             Size = new Vector2(size, size),
         };
-        label.AddThemeFontSizeOverride("font_size", (int)Math.Round(size * 0.61f));
+        label.AddThemeFontSizeOverride("font_size", (int)Math.Round(size * (estimated ? 0.5f : 0.61f)));
         label.AddThemeColorOverride("font_color", color);
         label.AddThemeColorOverride("font_outline_color", new Color(0, 0, 0, 0.9f));
         label.AddThemeConstantOverride("outline_size", size >= 40f ? 6 : 5);

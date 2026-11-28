@@ -9,7 +9,7 @@ using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Localization.DynamicVars;
 using MegaCrit.Sts2.Core.Models;
 
-namespace TierModel;
+namespace StsTierOverlay;
 
 /// <summary>Everything the predictor knows about one card.</summary>
 internal sealed class CardInfo
@@ -19,7 +19,7 @@ internal sealed class CardInfo
     public string Type = "";
     public string Rarity = "";
     public string Summary = "";     // short human-readable line for the report
-    public string? Tier;            // Mobalytics tier, if rated
+    public string? Tier = null;     // Mobalytics tier, if rated (set by the training tool)
     public readonly Dictionary<string, double> Num = new();   // numeric features
     public readonly SortedSet<string> Tokens = new();         // binary features (present = 1)
 
@@ -34,10 +34,17 @@ internal sealed class CardInfo
 /// Builds feature vectors from the game's own card classes: cost, type, rarity, keywords, dynamic values
 /// (damage, block, draw...), what the upgrade changes, which commands the card's effect calls, which powers it
 /// applies and which game hooks those powers (or the card itself) react to.
-/// Only uses canonical models, so it works the same inside the game and in this offline tool.
+/// Shared by the mod (estimated tiers) and tools/TierModel (training), so both see exactly the same features.
+/// Only uses canonical models, so it works the same inside the game and offline.
 /// </summary>
 internal static class CardFeatures
 {
+    /// <summary>
+    /// Bump when the features change in a way that makes older trained models wrong. The mod ignores a model
+    /// file trained on another version (see <see cref="TierEstimator"/>).
+    /// </summary>
+    public const int Version = 1;
+
     private const string CommandsNamespace = "MegaCrit.Sts2.Core.Commands";
 
     // Calls that say nothing about what a card does.

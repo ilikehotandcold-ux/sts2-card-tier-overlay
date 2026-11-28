@@ -35,7 +35,9 @@
       <Private>false</Private>
     </Reference>
     <None Include="TierModel.runtimeconfig.json" CopyToOutputDirectory="PreserveNewest" />
-    <!-- Same tier-name matching as the mod. -->
+    <!-- Shared with the mod: same tier-name matching, and training and the in-game estimate read cards and models the same way. -->
     <Compile Include="..\..\src\TierData.cs" Link="Shared\TierData.cs" />
+    <Compile Include="..\..\src\CardFeatures.cs" Link="Shared\CardFeatures.cs" />
+    <Compile Include="..\..\src\TierEstimator.cs" Link="Shared\TierEstimator.cs" />
   </ItemGroup>
 </Project>

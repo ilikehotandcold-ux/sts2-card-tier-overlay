@@ -81,7 +81,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $source "$ModId.dll"))) {
 }
 
 # Keep what the player already has (newer downloaded tiers, settings, update history).
-$keep = 'tiers.txt', 'no_update.txt', 'last_import.txt'
+$keep = 'tiers.txt', 'tier-model.txt', 'no_update.txt', 'no_estimates.txt', 'last_import.txt'
 $saved = @{}
 foreach ($f in $keep) {
     $p = Join-Path $target $f
