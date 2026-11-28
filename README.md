@@ -59,6 +59,7 @@ It is a regular mod for the game's built-in mod loader (`mods/<id>/mod_manifest.
 
 - No hooks into specific screen methods. The only Harmony patches are the tooltip one and the profile ones, each applied separately: if one fails it is logged in `status.txt` and everything else keeps working.
 - Tier data is fetched from this repo at every game start (see below), so most fixes are a data change, not a new release.
+- Game methods whose signature changes between versions are called by name (e.g. `CardModel.UpgradeInternal`, which gained a parameter in v0.114.0), so one DLL works on old and new game versions. Tested on v0.113.0 and v0.114.0.
 - It writes a health report to `mods\StsTierOverlay\status.txt`: where the data came from, which components are OK or failed, which tier list names do not exist in your game version, and the estimated tier of every unrated card.
 
 ### Your progress
@@ -178,7 +179,7 @@ How it works:
 - **Tests:** "random" is 10-fold cross-validation repeated 3 times, like a new card for a character that already has ratings. "New character" trains on every character but one and predicts the one left out, like the Fool.
 - **Check:** after writing `data/tier-model.json`, the tool loads it back with the mod's own code (`src/TierEstimator.cs`) and checks that every card gets the same tier as the trained model. It fails if any card differs.
 
-Results (game v0.113.0, tiers of 2026-11-11, 424 rated cards):
+Results (game v0.114.0, tiers of 2026-11-11, 424 rated cards; the same on v0.113.0, whose rated cards are identical):
 
 | Model | Random: exact | ±1 tier | Avg tiers off | New character: exact | ±1 tier | Avg tiers off |
 |---|---|---|---|---|---|---|

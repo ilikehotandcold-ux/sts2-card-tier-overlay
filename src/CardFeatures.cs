@@ -74,6 +74,15 @@ internal static class CardFeatures
     private static readonly FieldInfo? EnergyBaseField =
         typeof(CardEnergyCost).GetField("_base", BindingFlags.Instance | BindingFlags.NonPublic);
 
+    // CardModel.UpgradeInternal() gained optional parameters in game v0.114.0 ("bool silent = false"). A direct call
+    // only binds to the signature the mod was compiled against, so call it by name with its default arguments:
+    // the same DLL then works on older and newer game versions.
+    private static readonly MethodInfo? UpgradeMethod = typeof(CardModel)
+        .GetMethods(BindingFlags.Instance | BindingFlags.Public)
+        .Where(m => m.Name == "UpgradeInternal" && m.GetParameters().All(p => p.HasDefaultValue))
+        .OrderBy(m => m.GetParameters().Length)
+        .FirstOrDefault();
+
     public static CardInfo Extract(CardModel card, string pool)
     {
         var info = new CardInfo
@@ -109,8 +118,9 @@ internal static class CardFeatures
         {
             try
             {
+                if (UpgradeMethod == null) throw new MissingMethodException(nameof(CardModel), "UpgradeInternal");
                 CardModel up = card.ToMutable();
-                up.UpgradeInternal();
+                UpgradeMethod.Invoke(up, UpgradeMethod.GetParameters().Select(p => p.DefaultValue).ToArray());
                 Dictionary<string, decimal> upVars = up.DynamicVars.Values.ToDictionary(v => v.Name, v => v.BaseValue);
                 double rel = 0;
                 foreach ((string name, decimal b) in baseVars)
