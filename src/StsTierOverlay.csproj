@@ -15,6 +15,8 @@
     <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
     <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     <GenerateDependencyFile>false</GenerateDependencyFile>
+    <!-- No debug info: the DLL would carry the build machine's folder path to its PDB, which is never shipped anyway. -->
+    <DebugType>none</DebugType>
     <!-- The game only ships for Windows. -->
     <NoWarn>$(NoWarn);CA1416</NoWarn>
     <GameData>$(GameDir)\data_sts2_windows_x86_64</GameData>
