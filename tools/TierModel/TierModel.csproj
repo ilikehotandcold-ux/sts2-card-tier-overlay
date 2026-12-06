@@ -39,5 +39,7 @@
     <Compile Include="..\..\src\TierData.cs" Link="Shared\TierData.cs" />
     <Compile Include="..\..\src\CardFeatures.cs" Link="Shared\CardFeatures.cs" />
     <Compile Include="..\..\src\TierEstimator.cs" Link="Shared\TierEstimator.cs" />
+    <Compile Include="..\..\src\CardRoles.cs" Link="Shared\CardRoles.cs" />
+    <Compile Include="..\..\src\DeckSynergy.cs" Link="Shared\DeckSynergy.cs" />
   </ItemGroup>
 </Project>

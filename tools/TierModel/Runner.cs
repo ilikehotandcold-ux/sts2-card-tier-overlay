@@ -160,16 +160,17 @@ internal static class Runner
         return mismatches == 0 ? 0 : 1;
     }
 
-    private static string PoolName(CardPoolModel pool) => pool.GetType().Name.Replace("CardPool", "");
+    internal static string PoolName(CardPoolModel pool) => pool.GetType().Name.Replace("CardPool", "");
 
     /// <summary>Registers every model with the game's database, the way the game's own tests do.</summary>
-    private static void InjectModels()
+    internal static void InjectModels()
     {
         foreach (Type t in typeof(CardModel).Assembly.GetTypes())
         {
             if (t.IsAbstract || !typeof(AbstractModel).IsAssignableFrom(t)) continue;
             if (!(typeof(CardModel).IsAssignableFrom(t) || typeof(CardPoolModel).IsAssignableFrom(t)
-                || typeof(CharacterModel).IsAssignableFrom(t) || typeof(PowerModel).IsAssignableFrom(t))) continue;
+                || typeof(CharacterModel).IsAssignableFrom(t) || typeof(PowerModel).IsAssignableFrom(t)
+                || typeof(RelicModel).IsAssignableFrom(t) || typeof(RelicPoolModel).IsAssignableFrom(t))) continue;
             try { ModelDb.Inject(t); }
             catch (Exception e) { Console.Error.WriteLine($"inject {t.Name}: {e.Message}"); }
         }

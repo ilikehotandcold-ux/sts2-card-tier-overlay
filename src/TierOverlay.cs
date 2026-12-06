@@ -34,7 +34,7 @@ namespace StsTierOverlay;
 [ModInitializer(nameof(Init))]
 public static class TierOverlay
 {
-    public const string Version = "1.6.0";
+    public const string Version = "1.7.0";
     private const string RemoteDir = "https://raw.githubusercontent.com/ilikehotandcold-ux/sts2-card-tier-overlay/main/data/";
     private const string RemoteUrl = RemoteDir + "tiers.json";
     private const string ModelUrl = RemoteDir + "tier-model.json";
@@ -42,12 +42,15 @@ public static class TierOverlay
     private const string ModelFile = "tier-model.txt";
     private const string NoUpdateFile = "no_update.txt";
     private const string NoEstimatesFile = "no_estimates.txt";
+    private const string NoDeckAwareFile = "no_deck_aware.txt";
     private const string StatusFile = "status.txt";
     private const string WatchMeta = "moba_tier_watch";
 
     private static volatile TierData _data = new();
     private static volatile TierEstimator? _model;        // null: estimates off or no usable model
     private static bool _estimatesOn;
+    private static bool _deckAwareOn;
+    private static string? _deckAwareError;
     private static readonly object SaveLock = new();
     private static readonly List<string> Report = new();
     private static string? _modDir;
@@ -59,13 +62,15 @@ public static class TierOverlay
         try { _data = LoadLocal(); }
         catch (Exception e) { GD.PrintErr($"[StsTierOverlay] Could not load tiers: {e}"); }
         _estimatesOn = _modDir == null || !File.Exists(Path.Combine(_modDir, NoEstimatesFile));
+        _deckAwareOn = _modDir == null || !File.Exists(Path.Combine(_modDir, NoDeckAwareFile));
         if (_estimatesOn)
         {
             try { _model = LoadModel(); }
             catch (Exception e) { GD.PrintErr($"[StsTierOverlay] Could not load the tier model: {e.Message}"); }
         }
         GD.Print($"[StsTierOverlay] v{Version}: {_data.Cards.Count} cards, {_data.Relics.Count} relics from {_data.Source}" +
-                 (_model != null ? $"; estimates from {_model.Source} model ({_model.Updated})." : "; no estimates."));
+                 (_model != null ? $"; estimates from {_model.Source} model ({_model.Updated})" : "; no estimates") +
+                 (_deckAwareOn ? "; deck-aware tiers on." : "; deck-aware tiers off."));
 
         ApplyPatches();
 
@@ -74,10 +79,11 @@ public static class TierOverlay
             var tree = (SceneTree)Engine.GetMainLoop();
             tree.NodeAdded += OnNodeAdded;
             Report.Add("OK   watcher (SceneTree.NodeAdded)");
-            if (_estimatesOn)
+            if (_estimatesOn || _deckAwareOn)
             {
-                tree.ProcessFrame += () => PrepareEstimates();
-                Report.Add("OK   estimates (SceneTree.ProcessFrame)");
+                tree.ProcessFrame += OnProcessFrame;
+                if (_estimatesOn) Report.Add("OK   estimates (SceneTree.ProcessFrame)");
+                if (_deckAwareOn) Report.Add("OK   deck-aware tiers (SceneTree.ProcessFrame)");
             }
         }
         catch (Exception e)
@@ -261,6 +267,23 @@ public static class TierOverlay
         WriteStatus();
     }
 
+    private static void OnProcessFrame()
+    {
+        if (_estimatesOn) PrepareEstimates();
+        if (_deckAwareOn && _deckAwareError == null) PrepareDeckSynergy();
+    }
+
+    private static void PrepareDeckSynergy()
+    {
+        try { DeckAwareHook.PrepareStep(); }
+        catch (Exception e)
+        {
+            _deckAwareError = $"{e.GetType().Name}: {e.Message}";
+            GD.PrintErr($"[StsTierOverlay] Deck-aware warmup failed: {e}");
+            WriteStatus();
+        }
+    }
+
     // ---------------------------------------------------------------- watcher
 
     private static void OnNodeAdded(Node node)
@@ -299,6 +322,12 @@ public static class TierOverlay
     }
 
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<NCard, Action<CardModel?>> CardHandlers = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<NCard, DeckCardNote> CardNotes = new();
+
+    internal sealed record DeckCardNote(string BaseTier, string AdjustedTier, double AdjustedScore, List<string> Reasons);
+
+    internal static DeckCardNote? GetCardDeckNote(NCard card) =>
+        CardNotes.TryGetValue(card, out DeckCardNote? note) ? note : null;
 
     private static void Safe(Action action)
     {
@@ -320,14 +349,82 @@ public static class TierOverlay
         if (!offer && !InScreen(card, data.CardBrowseScreens)) return;
         string? tier = TierData.Lookup(data.Cards, card.Model.GetType().Name);
         bool estimated = false;
+        double? baseScore = tier != null ? TierIndex(tier) : null;
         if (tier == null && _model is TierEstimator model)
         {
-            tier = model.Estimate(card.Model);
-            estimated = tier != null;
+            if (model.EstimateWithScore(card.Model) is (string estTier, double estScore))
+            {
+                tier = estTier;
+                baseScore = estScore;
+                estimated = true;
+            }
         }
         tier ??= offer ? "?" : null;
-        if (tier != null) Badges.AddToCard(card, tier, estimated);
+        if (tier == null) return;
+
+        string? adjusted = null;
+        CardNotes.Remove(card);
+        if (offer && _deckAwareOn && _deckAwareError == null && baseScore is double score)
+        {
+            try
+            {
+                DeckCardNote? note = DeckAwareHook.Evaluate(card.Model, score, tier);
+                if (note != null)
+                {
+                    if (note.AdjustedTier != tier) adjusted = note.AdjustedTier;
+                    CardNotes.AddOrUpdate(card, note);
+                    CheckRewardSkipHint(card);
+                }
+            }
+            catch (Exception e) { GD.PrintErr($"[StsTierOverlay] Deck-aware eval failed: {e.GetType().Name}: {e.Message}"); }
+        }
+        Badges.AddToCard(card, tier, estimated, adjusted);
     }
+
+    private static void CheckRewardSkipHint(NCard card)
+    {
+        // Only on card reward screens, once every card in the row has been evaluated.
+        Node? screen = null;
+        for (Node? n = card.GetParent(); n != null; n = n.GetParent())
+        {
+            if (n.GetType().Name.Contains("CardRewardSelection", StringComparison.OrdinalIgnoreCase)) { screen = n; break; }
+        }
+        if (screen == null) return;
+        Callable.From(() => Safe(() => EvaluateSkipHint(screen))).CallDeferred();
+    }
+
+    private static void EvaluateSkipHint(Node screen)
+    {
+        if (!GodotObject.IsInstanceValid(screen) || !screen.IsInsideTree()) return;
+        Control? cardRow = screen.GetNodeOrNull<Control>("UI/CardRow");
+        Control? alternatives = screen.GetNodeOrNull<Control>("UI/RewardAlternatives");
+        if (cardRow == null || alternatives == null) return;
+
+        var scores = new List<double>();
+        int totalCards = 0;
+        foreach (Node holder in cardRow.GetChildren())
+        {
+            NCard? c = holder.GetChildren().OfType<NCard>().FirstOrDefault();
+            if (c == null) continue;
+            totalCards++;
+            if (CardNotes.TryGetValue(c, out DeckCardNote? note)) scores.Add(note.AdjustedScore);
+        }
+        if (totalCards < 2 || scores.Count < totalCards) return;
+
+        if (!DeckAwareHook.ShouldSkip(scores)) return;
+        Control? skipBtn = alternatives.GetChildren().OfType<Control>().FirstOrDefault(b => b.Visible);
+        if (skipBtn != null) Badges.AddSkipHint(skipBtn);
+    }
+
+    private static double? TierIndex(string tier) => tier switch
+    {
+        "D" => 0,
+        "C" => 1,
+        "B" => 2,
+        "A" => 3,
+        "S" => 4,
+        _ => null,
+    };
 
     private static void EvaluateRelic(NRelic relic, bool refresh)
     {
@@ -410,6 +507,7 @@ public static class TierOverlay
             sb.AppendLine($"Relics: {data.Relics.Count} with a tier, {gameRelics.Length} in the game.");
             sb.AppendLine($"        Offer screens: {string.Join(", ", data.RelicScreens)} + reward list, event options, tooltips");
             AppendEstimateSummary(sb);
+            AppendDeckAwareSummary(sb);
             sb.AppendLine();
             sb.AppendLine("Components:");
             foreach (string line in Report) sb.AppendLine("  " + line);
@@ -436,6 +534,13 @@ public static class TierOverlay
                       $"(tiers of {model.TiersUpdated}).");
         sb.AppendLine($"        Accuracy on cards it had not seen: {model.Exact:P0} exact, {model.Within1:P0} within one tier " +
                       $"(whole new character: {model.NewCharacterExact:P0} / {model.NewCharacterWithin1:P0}).");
+    }
+
+    private static void AppendDeckAwareSummary(StringBuilder sb)
+    {
+        if (!_deckAwareOn) { sb.AppendLine($"Deck-aware: off ({NoDeckAwareFile} found)."); return; }
+        if (_deckAwareError != null) { sb.AppendLine($"Deck-aware: FAIL {_deckAwareError}"); return; }
+        sb.AppendLine($"Deck-aware: on (offer screens show an adjusted tier chip when your deck shifts a card's tier). Create {NoDeckAwareFile} to turn it off.");
     }
 
     private static void AppendEstimateList(StringBuilder sb)
@@ -497,5 +602,57 @@ internal static class EventOptionHook
         {
             Badges.AddAnchored(button, tier, 30f, 6f);
         }
+    }
+}
+
+/// <summary>
+/// Reads the current run's player, deck and floor for <see cref="DeckSynergy"/>. Kept in its own class so that, if a
+/// game update renames run or player types, only deck-aware tiers stop working.
+/// </summary>
+internal static class DeckAwareHook
+{
+    private static readonly string[] Letters = { "D", "C", "B", "A", "S" };
+
+    private static readonly AccessTools.FieldRef<CardModel, MegaCrit.Sts2.Core.Entities.Players.Player?>? CardOwner =
+        AccessTools.Field(typeof(CardModel), "_owner") != null
+            ? AccessTools.FieldRefAccess<CardModel, MegaCrit.Sts2.Core.Entities.Players.Player?>("_owner")
+            : null;
+
+    private static MegaCrit.Sts2.Core.Entities.Players.Player? TryGetPlayer(CardModel? card)
+    {
+        var rm = MegaCrit.Sts2.Core.Runs.RunManager.Instance;
+        if (rm == null || !rm.IsInProgress) return null;
+
+        MegaCrit.Sts2.Core.Entities.Players.Player? player = null;
+        if (card != null && CardOwner != null) player = CardOwner(card);
+        if (player == null && rm.DebugOnlyGetState() is { } state)
+            player = MegaCrit.Sts2.Core.Context.LocalContext.GetMe(state);
+        if (player?.Character == null || player.Deck?.Cards == null || player.RunState == null) return null;
+        return player;
+    }
+
+    internal static void PrepareStep()
+    {
+        var player = TryGetPlayer(null);
+        if (player != null && !DeckSynergy.IsPrepared(player.Character))
+            DeckSynergy.PrepareStep(player.Character, budgetMs: 3);
+    }
+
+    internal static TierOverlay.DeckCardNote? Evaluate(CardModel card, double baseScore, string baseTier)
+    {
+        var player = TryGetPlayer(card);
+        if (player == null) return null;
+        DeckSynergy.Result res = DeckSynergy.Evaluate(card, player.Deck.Cards, player.RunState.TotalFloor, player.Character,
+            relics: player.Relics, actIndex: player.RunState.CurrentActIndex, maxEnergy: player.MaxEnergy);
+        double adjustedScore = baseScore + res.Delta;
+        int idx = Math.Clamp((int)Math.Round(adjustedScore, MidpointRounding.AwayFromZero), 0, 4);
+        return new TierOverlay.DeckCardNote(baseTier, Letters[idx], adjustedScore, res.Reasons);
+    }
+
+    internal static bool ShouldSkip(IReadOnlyList<double> adjustedScores)
+    {
+        var player = TryGetPlayer(null);
+        if (player == null) return false;
+        return DeckSynergy.ShouldSkip(adjustedScores, player.Deck.Cards.Count, player.RunState.TotalFloor);
     }
 }

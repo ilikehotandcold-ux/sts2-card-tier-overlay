@@ -313,7 +313,7 @@ internal static class CardFeatures
         }
     }
 
-    private static PowerModel? TryPower(Type p)
+    internal static PowerModel? TryPower(Type p)
     {
         try { return ModelDb.GetByIdOrNull<AbstractModel>(ModelDb.GetId(p)) as PowerModel; }
         catch (Exception) { return null; }
@@ -326,7 +326,7 @@ internal static class CardFeatures
         return PowerHookCache[power] = PowerHookMethods(power).Select(m => m.Name).Distinct().ToArray();
     }
 
-    private static IEnumerable<MethodInfo> PowerHookMethods(Type power)
+    internal static IEnumerable<MethodInfo> PowerHookMethods(Type power)
     {
         for (Type? t = power; t != null && t != typeof(PowerModel) && t != typeof(AbstractModel); t = t.BaseType)
         {

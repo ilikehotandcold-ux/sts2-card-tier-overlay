@@ -39,7 +39,7 @@ internal sealed class TierEstimator
     private readonly double _bias;
     private readonly double[]? _theta;
     private readonly double[] _cuts;
-    private readonly Dictionary<Type, string?> _cache = new();
+    private readonly Dictionary<Type, (string tier, double score)?> _cache = new();
 
     public string Updated { get; private init; } = "";   // "yyyy-MM-dd"; the newest model wins
     public string Model { get; private init; } = "";
@@ -139,21 +139,28 @@ internal sealed class TierEstimator
     /// Estimated tier letter, or null if the card is never offered as a pick or its features cannot be read.
     /// Works on the canonical card, so upgrades and enchantments in a run do not change the estimate. Cached per class.
     /// </summary>
-    public string? Estimate(CardModel card)
+    public string? Estimate(CardModel card) => EstimateWithScore(card)?.tier;
+
+    /// <summary>Same as <see cref="Estimate"/>, also returning the continuous score on the 0..4 tier scale.</summary>
+    public (string tier, double score)? EstimateWithScore(CardModel card)
     {
         Type type = card.GetType();
         lock (ExtractLock)
         {
-            if (_cache.TryGetValue(type, out string? cached)) return cached;
-            string? tier = null;
+            if (_cache.TryGetValue(type, out (string tier, double score)? cached)) return cached;
+            (string tier, double score)? result = null;
             try
             {
                 CardModel canonical = card.CanonicalInstance;
-                if (CanEstimate(canonical.Rarity.ToString())) tier = Tier(CardFeatures.Extract(canonical, ""));
+                if (CanEstimate(canonical.Rarity.ToString()))
+                {
+                    double score = Score(CardFeatures.Extract(canonical, ""));
+                    result = (Tier(score), score);
+                }
             }
-            catch (Exception) { tier = null; }
-            _cache[type] = tier;
-            return tier;
+            catch (Exception) { result = null; }
+            _cache[type] = result;
+            return result;
         }
     }
 

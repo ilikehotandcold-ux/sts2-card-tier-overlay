@@ -24,6 +24,121 @@ internal static class Badges
 
     private static Font? _font; // the game's font, borrowed from the first card title we see
 
+    internal static Color ColorForTier(string tier) => TierColors.TryGetValue(tier, out Color c) ? c : Colors.White;
+
+    internal static Font? SharedFont => _font;
+
+    /// <summary>Subtle "Skip?" pill placed on top-right of a reward skip button when every offered card is weak.</summary>
+    internal static void AddSkipHint(Control button)
+    {
+        if (Has(button)) return;
+        const float width = 62f;
+        const float height = 24f;
+        Color accent = TierColors["C"];
+
+        var style = new StyleBoxFlat
+        {
+            BgColor = new Color(0.09f, 0.07f, 0.10f, 0.94f),
+            BorderColor = accent,
+            ShadowColor = new Color(0, 0, 0, 0.45f),
+            ShadowSize = 3,
+            AntiAliasing = true,
+        };
+        style.SetBorderWidthAll(2);
+        style.SetCornerRadiusAll((int)(height / 2));
+
+        var panel = new Panel
+        {
+            Name = "MobaSkipHintBadge",
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            Size = new Vector2(width, height),
+            AnchorLeft = 1f,
+            AnchorRight = 1f,
+            AnchorTop = 0f,
+            AnchorBottom = 0f,
+            OffsetLeft = -width + 8f,
+            OffsetRight = 8f,
+            OffsetTop = -10f,
+            OffsetBottom = -10f + height,
+        };
+        panel.SetMeta(BadgeMeta, true);
+        panel.AddThemeStyleboxOverride("panel", style);
+
+        var label = new Label
+        {
+            Text = "Skip?",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            Size = new Vector2(width, height),
+        };
+        label.AddThemeFontSizeOverride("font_size", 14);
+        label.AddThemeColorOverride("font_color", accent);
+        label.AddThemeColorOverride("font_outline_color", new Color(0, 0, 0, 0.9f));
+        label.AddThemeConstantOverride("outline_size", 4);
+        if (_font != null) label.AddThemeFontOverride("font", _font);
+        panel.AddChild(label);
+        button.AddChild(panel);
+    }
+
+    /// <summary>Builds a small tooltip card explaining why the deck-aware tier shifted.</summary>
+    internal static PanelContainer BuildDeckReasonTip(string header, Color headerColor, IReadOnlyList<string> reasons)
+    {
+        var style = new StyleBoxFlat
+        {
+            BgColor = new Color(0.09f, 0.08f, 0.12f, 0.95f),
+            BorderColor = headerColor,
+            ShadowColor = new Color(0, 0, 0, 0.45f),
+            ShadowSize = 4,
+            AntiAliasing = true,
+            ContentMarginLeft = 12,
+            ContentMarginRight = 12,
+            ContentMarginTop = 8,
+            ContentMarginBottom = 8,
+        };
+        style.SetBorderWidthAll(2);
+        style.SetCornerRadiusAll(8);
+
+        var box = new PanelContainer
+        {
+            Name = "MobaDeckReasonTip",
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            CustomMinimumSize = new Vector2(240f, 0f),
+        };
+        box.AddThemeStyleboxOverride("panel", style);
+
+        var vbox = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore };
+        vbox.AddThemeConstantOverride("separation", 3);
+
+        var title = new Label
+        {
+            Text = header,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        title.AddThemeFontSizeOverride("font_size", 16);
+        title.AddThemeColorOverride("font_color", headerColor);
+        title.AddThemeColorOverride("font_outline_color", new Color(0, 0, 0, 0.9f));
+        title.AddThemeConstantOverride("outline_size", 4);
+        if (_font != null) title.AddThemeFontOverride("font", _font);
+        vbox.AddChild(title);
+
+        foreach (string r in reasons.Take(4))
+        {
+            var line = new Label
+            {
+                Text = r,
+                AutowrapMode = TextServer.AutowrapMode.WordSmart,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            line.AddThemeFontSizeOverride("font_size", 14);
+            line.AddThemeColorOverride("font_color", r.StartsWith("-") ? new Color("ff9e9e") : new Color("e8e8e8"));
+            if (_font != null) line.AddThemeFontOverride("font", _font);
+            vbox.AddChild(line);
+        }
+        box.AddChild(vbox);
+        return box;
+    }
+
     internal static bool Has(Node host) =>
         host.GetChildren().OfType<Control>().Any(c => c.HasMeta(BadgeMeta) && !c.IsQueuedForDeletion());
 
@@ -36,8 +151,10 @@ internal static class Badges
     /// <summary>
     /// Card badge, pinned on the top-right corner of the frame (the energy cost sits top-left).
     /// <paramref name="estimated"/>: no Mobalytics rating, the tier comes from the model ("~B" on a grey ring).
+    /// <paramref name="adjustedTier"/>: deck-adjusted tier when it differs from <paramref name="tier"/>; shown as a
+    /// small chip ("▲A" / "▼C") under the main disc.
     /// </summary>
-    internal static void AddToCard(NCard card, string tier, bool estimated = false)
+    internal static void AddToCard(NCard card, string tier, bool estimated = false, string? adjustedTier = null)
     {
         if (_font == null && card.FindChild("TitleLabel", true, false) is Label title) _font = title.GetThemeFont("font");
 
@@ -48,8 +165,63 @@ internal static class Badges
             if (p is Vector2 v && v.X > 0f && Mathf.Abs(v.X) < 400f && Mathf.Abs(v.Y) < 400f) corner = v;
         }
         const float size = 46f;
-        Attach(card, tier, size, corner + new Vector2(-size / 2f - 4f, -size / 2f + 2f), estimated);
+        Panel disc = Attach(card, tier, size, corner + new Vector2(-size / 2f - 4f, -size / 2f + 2f), estimated);
+        if (adjustedTier != null && adjustedTier != tier) AddAdjustedChip(disc, size, tier, adjustedTier);
     }
+
+    private static void AddAdjustedChip(Panel disc, float discSize, string baseTier, string adjustedTier)
+    {
+        Color color = TierColors.TryGetValue(adjustedTier, out Color c) ? c : Colors.White;
+        bool up = TierRank(adjustedTier) > TierRank(baseTier);
+        const float width = 38f;
+        const float height = 19f;
+
+        var style = new StyleBoxFlat
+        {
+            BgColor = new Color(0.09f, 0.07f, 0.10f, 0.94f),
+            BorderColor = color,
+            ShadowColor = new Color(0, 0, 0, 0.45f),
+            ShadowSize = 3,
+            AntiAliasing = true,
+        };
+        style.SetBorderWidthAll(2);
+        style.SetCornerRadiusAll((int)(height / 2));
+
+        var chip = new Panel
+        {
+            Name = "MobaTierAdjustedChip",
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            Size = new Vector2(width, height),
+            Position = new Vector2((discSize - width) / 2f, discSize - 4f),
+        };
+        chip.AddThemeStyleboxOverride("panel", style);
+
+        var label = new Label
+        {
+            Text = (up ? "▲" : "▼") + adjustedTier,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            Size = new Vector2(width, height),
+        };
+        label.AddThemeFontSizeOverride("font_size", 13);
+        label.AddThemeColorOverride("font_color", color);
+        label.AddThemeColorOverride("font_outline_color", new Color(0, 0, 0, 0.9f));
+        label.AddThemeConstantOverride("outline_size", 4);
+        if (_font != null) label.AddThemeFontOverride("font", _font);
+        chip.AddChild(label);
+        disc.AddChild(chip);
+    }
+
+    private static int TierRank(string tier) => tier switch
+    {
+        "D" => 0,
+        "C" => 1,
+        "B" => 2,
+        "A" => 3,
+        "S" => 4,
+        _ => -1,
+    };
 
     /// <summary>Relic badge, on the top-right corner of the relic icon.</summary>
     internal static void AddToRelic(NRelic relic, string tier)
